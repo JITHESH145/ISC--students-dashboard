@@ -1,0 +1,13 @@
+/* Minimal reset — the app handles all its own styling inline */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: #080818;
+  font-family: 'Segoe UI', Tahoma, sans-serif;
+}
