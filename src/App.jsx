@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import * as XLSX from "xlsx";
+import { getDoc, setDoc, onSnapshot } from "firebase/firestore";
+import { boardRef, annRef } from "./firebase";
 
 /* ─── AUTH ─── */
 // Passwords stored as SHA-256 hashes — never as plain text
@@ -208,9 +210,14 @@ export default function App() {
   const [confirmAction, setConfirmAction] = useState(null); // { message, onConfirm }
 
   /* ── announcement history ── */
-  const [annHistory, setAnnHistory] = useState(() => {
-    try { const r = JSON.parse(localStorage.getItem("isc_ann_history") || "[]"); return r; } catch { return []; }
-  });
+  const [annHistory, setAnnHistory] = useState([]);
+
+  /* helper: save announcement history to Firestore + localStorage cache */
+  const saveAnnHistory = useCallback((arr) => {
+    setAnnHistory(arr);
+    try { localStorage.setItem("isc_ann_history", JSON.stringify(arr)); } catch {}
+    setDoc(annRef, { history: arr }).catch(() => {});
+  }, []);
 
   /* ── content ── */
   const [resTitle, setResTitle] = useState("");
@@ -240,23 +247,68 @@ export default function App() {
   const [gatePw, setGatePw] = useState("");
   const [gatePwErr, setGatePwErr] = useState("");
 
-  /* ── load ── */
+  /* ── load from Firestore (with localStorage fallback) ── */
   useEffect(() => {
     (async () => {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const saved = JSON.parse(raw);
-          setD({ ...BLANK, ...saved });
+        // Try Firestore first
+        const snap = await getDoc(boardRef);
+        if (snap.exists()) {
+          setD({ ...BLANK, ...snap.data() });
+        } else {
+          // Fall back to localStorage cache (first-time migration)
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const saved = JSON.parse(raw);
+            const migrated = { ...BLANK, ...saved };
+            setD(migrated);
+            // Push existing localStorage data to Firestore
+            await setDoc(boardRef, migrated);
+          }
         }
-      } catch (e) {}
+        // Load announcement history
+        const annSnap = await getDoc(annRef);
+        if (annSnap.exists() && annSnap.data().history) {
+          setAnnHistory(annSnap.data().history);
+        } else {
+          // Migrate from localStorage if exists
+          try {
+            const annRaw = JSON.parse(localStorage.getItem("isc_ann_history") || "[]");
+            if (annRaw.length) {
+              setAnnHistory(annRaw);
+              await setDoc(annRef, { history: annRaw });
+            }
+          } catch {}
+        }
+      } catch (e) {
+        // Firestore unavailable — fall back to localStorage
+        console.warn("Firestore load failed, using localStorage:", e);
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) setD({ ...BLANK, ...JSON.parse(raw) });
+          const annRaw = JSON.parse(localStorage.getItem("isc_ann_history") || "[]");
+          setAnnHistory(annRaw);
+        } catch {}
+      }
       setReady(true);
     })();
   }, []);
 
-  /* ── save ── */
+  /* ── real-time listener: students see live updates without refreshing ── */
+  useEffect(() => {
+    if (authStep === 2) return;  // faculty uses their own local state
+    const unsub = onSnapshot(boardRef, (snap) => {
+      if (snap.exists()) {
+        setD(prev => ({ ...BLANK, ...snap.data() }));
+      }
+    }, (err) => console.warn("Realtime listener error:", err));
+    return () => unsub();
+  }, [authStep]);
+
+  /* ── save to Firestore + localStorage cache ── */
   const save = useCallback(nd => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(nd)); } catch (e) {}
+    setDoc(boardRef, nd).catch(e => console.error("Firestore save failed:", e));
   }, []);
 
   const upd = useCallback(fn => {
@@ -1816,7 +1868,7 @@ export default function App() {
                       const newAnn = { id: uid(), text: annDraft.trim(), publishedAt: mkTs(), active: true };
                       const newHistory = [newAnn, ...annHistory];
                       setAnnHistory(newHistory);
-                      try { localStorage.setItem("isc_ann_history", JSON.stringify(newHistory)); } catch {}
+                      saveAnnHistory(newHistory);
                       upd({ announcement: annDraft.trim() });
                       log("Announcement published");
                       setAnnDraft("");
@@ -1854,7 +1906,7 @@ export default function App() {
                                     upd({ announcement: ann.text });
                                     const updated = annHistory.map(a => a.id === ann.id ? { ...a, active: true } : { ...a, active: false });
                                     setAnnHistory(updated);
-                                    try { localStorage.setItem("isc_ann_history", JSON.stringify(updated)); } catch {}
+                                    saveAnnHistory(updated);
                                     log("Announcement re-published");
                                     say("📢 Announcement is live again!");
                                   }} style={{ ...btn({ background: "rgba(108,99,255,.15)", border: "1px solid rgba(108,99,255,.35)", color: "#A29BFE", padding: "5px 10px", fontSize: 11 }) }}>↺ Re-publish</button>
@@ -1864,7 +1916,7 @@ export default function App() {
                                   upd({ announcement: "" });
                                   const updated = annHistory.map(a => a.id === ann.id ? { ...a, active: false } : a);
                                   setAnnHistory(updated);
-                                  try { localStorage.setItem("isc_ann_history", JSON.stringify(updated)); } catch {}
+                                  saveAnnHistory(updated);
                                   log("Announcement unpublished");
                                   say("Announcement unpublished", "info");
                                 }} style={{ ...btn({ background: "rgba(255,107,107,.1)", border: "1px solid rgba(255,107,107,.28)", color: "#FF6B6B", padding: "5px 10px", fontSize: 11 }) }}>🔕 Unpublish</button>
@@ -1872,7 +1924,7 @@ export default function App() {
                               <button onClick={() => {
                                 const updated = annHistory.filter(a => a.id !== ann.id);
                                 setAnnHistory(updated);
-                                try { localStorage.setItem("isc_ann_history", JSON.stringify(updated)); } catch {}
+                                saveAnnHistory(updated);
                                 if (isLive) { upd({ announcement: "" }); }
                                 say("Removed", "info");
                               }} style={{ ...btn({ background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.1)", color: "rgba(255,255,255,.3)", padding: "5px 10px", fontSize: 11 }) }}>🗑</button>
