@@ -11,7 +11,7 @@
 
 Track student progress across multiple categories, manage scores in real-time, and celebrate top performers — all from a stunning, responsive dark-themed dashboard.
 
-[🚀 Live Demo](#https://isc-students-dashboard.vercel.app/) · [📖 Documentation](#features) · [🐛 Report Bug](../../issues) · [✨ Request Feature](../../issues)
+[🚀 Live Demo](https://isc-students-dashboard.vercel.app/) · [📖 Documentation](#features) · [🐛 Report Bug](../../issues) · [✨ Request Feature](../../issues)
 
 </div>
 
